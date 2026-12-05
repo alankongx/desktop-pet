@@ -96,21 +96,7 @@ async function run(){
       await page.waitForSelector('#pet-root.three-ready',{timeout:45000});
     }
     await waitForText(page,'#codex-state','工作中');
-    await page.evaluate(()=>{
-      const update=THREE.Scene.prototype.updateMatrixWorld;
-      THREE.Scene.prototype.updateMatrixWorld=function(...args){
-        if(!window.handMeshes) {
-          const meshes=[];
-          this.traverse(node=>{if(node.geometry?.attributes.handUv) meshes.push(node);});
-          if(meshes.length) window.handMeshes=meshes;
-        }
-        return update.apply(this,args);
-      };
-    });
-    const handPose=rest=>page.waitForFunction(rest=>window.handMeshes?.length===10 &&
-      window.handMeshes.every(mesh=>rest ? mesh.morphTargetInfluences[0]>.98 : mesh.morphTargetInfluences[0]<.05),
-      rest,{timeout:4000});
-    if(!fallback) await handPose(true);
+    // 2.2.10 起左手直接用官方原画的张开手掌，不再有「自然垂手」变形，所以不再检查手部变形值。
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('auto-actions',false));
     for(const action of defs){
       const labels=await app.evaluate(({Menu,BrowserWindow},label)=>{
@@ -125,7 +111,6 @@ async function run(){
       },action.label);
       assert.deepEqual(labels,defs.map(item=>item.label));
       await waitForText(page,'#speech-text',action.speech[0]);
-      if(!fallback && (action.id==='wave' || action.id==='nap')) await handPose(action.id==='nap');
       console.log('menu/renderer',action.label,action.speech[0]);
     }
     const wave=defs.find(a=>a.id==='wave'), cloud=defs.find(a=>a.id==='cloud');
@@ -156,10 +141,19 @@ async function run(){
    }finally{await app.close();}
   const reopened=await launch();
   try{
-    await reopened.firstWindow();
+    const page=await reopened.firstWindow();
     const choices=await selectMenu(reopened,'轮播速度');
     assert.equal(choices.find(i=>i.checked).label,'慢 · 60 秒');
     console.log('Saved rotation speed survived restart');
+    const skins=await selectMenu(reopened,'形象','龙焰骑士');
+    assert.deepEqual(skins.map(i=>i.label),['3D 大圣','经典原画','大圣·官方动态','龙焰骑士']);
+    await page.waitForFunction(()=>{
+      const img=document.getElementById('animated-pet');
+      return img?.complete && img.naturalWidth>0 && img.src.endsWith('dragon-knight.png')
+        && document.getElementById('pet-root').classList.contains('animated-skin');
+    },null,{timeout:15000});
+    assert.equal((await selectMenu(reopened,'形象')).find(i=>i.checked).label,'龙焰骑士');
+    console.log('Dragon knight skin loads from the 形象 menu');
   }finally{await reopened.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});
